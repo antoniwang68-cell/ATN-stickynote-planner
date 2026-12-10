@@ -1,0 +1,2099 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StickyNote Planner — Tactile To-Do & Calendar</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Caveat for handwritten sticky note charm -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Google Identity Services (GIS) for client-side OAuth 2.0 Google Drive Sync -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <!-- Tone.js for crisp Web Audio reminder chimes without external audio files -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        hand: ['Caveat', 'cursive'],
+                    },
+                    colors: {
+                        note: {
+                            yellow: '#FEF08A',
+                            yellowBorder: '#FDE047',
+                            mint: '#BBF7D0',
+                            mintBorder: '#86EFAC',
+                            coral: '#FECDD3',
+                            coralBorder: '#FDA4AF',
+                            sky: '#BAE6FD',
+                            skyBorder: '#7DD3FC',
+                            lavender: '#E9D5FF',
+                            lavenderBorder: '#D8B4FE',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom tactile sticky note & corkboard styling */
+        body {
+            background-color: #F4F1EA;
+            background-image: radial-gradient(#DCD6C8 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+
+        .corkboard-surface {
+            background-color: #EFECE6;
+            background-image: 
+                radial-gradient(rgba(166, 148, 122, 0.15) 1.5px, transparent 1.5px),
+                radial-gradient(rgba(130, 112, 88, 0.1) 1px, transparent 1px);
+            background-size: 24px 24px;
+            background-position: 0 0, 12px 12px;
+        }
+
+        .sticky-note {
+            transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, opacity 0.2s ease;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 2px 4px -2px rgba(0, 0, 0, 0.06), inset 0 -12px 20px -10px rgba(0,0,0,0.04);
+            position: relative;
+        }
+
+        .sticky-note::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 38%;
+            height: 10px;
+            background: rgba(255, 255, 255, 0.45);
+            border-bottom-left-radius: 4px;
+            border-bottom-right-radius: 4px;
+            pointer-events: none;
+        }
+
+        .sticky-note:hover {
+            transform: translateY(-3px) rotate(0.5deg);
+            box-shadow: 0 12px 20px -4px rgba(0, 0, 0, 0.12), 0 4px 8px -2px rgba(0, 0, 0, 0.08);
+            z-index: 10;
+        }
+
+        .sticky-note.dragging {
+            opacity: 0.45;
+            transform: scale(0.96) rotate(-2deg);
+        }
+
+        .calendar-cell {
+            transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+        }
+
+        .calendar-cell.drag-over {
+            background-color: #FEF9C3 !important;
+            border-color: #EAB308 !important;
+            box-shadow: inset 0 0 0 2px #EAB308;
+            transform: scale(1.01);
+        }
+
+        .board-dropzone.drag-over {
+            background-color: #E7E2D8 !important;
+            box-shadow: inset 0 0 0 3px #D97706;
+        }
+
+        /* Custom subtle scrollbars */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(120, 113, 108, 0.3);
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(120, 113, 108, 0.5);
+        }
+
+        @keyframes pulseRing {
+            0% { transform: scale(0.95); opacity: 0.9; }
+            50% { transform: scale(1.03); opacity: 1; }
+            100% { transform: scale(0.95); opacity: 0.9; }
+        }
+        .reminder-banner-anim {
+            animation: pulseRing 2s infinite ease-in-out;
+        }
+
+        /* Floating ghost element for mobile touch drag-and-drop */
+        .touch-drag-ghost {
+            position: fixed;
+            z-index: 9999;
+            pointer-events: none;
+            opacity: 0.92;
+            transform: rotate(-3deg) scale(1.04);
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.25);
+            max-width: 220px;
+        }
+    </style>
+</head>
+<body class="text-stone-800 antialiased min-h-screen flex flex-col">
+
+    <!-- Live Reminder Alert Banner (Hidden by default) -->
+    <div id="reminderAlertBanner" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-lg bg-stone-900 text-white rounded-2xl shadow-2xl border border-amber-400/50 p-4 reminder-banner-anim">
+        <div class="flex items-start gap-3">
+            <div class="w-10 h-10 rounded-xl bg-amber-400 text-stone-950 flex items-center justify-center shrink-0 mt-0.5">
+                <svg class="w-6 h-6 animate-bounce" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
+                </svg>
+            </div>
+            <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-2">
+                    <span class="text-xs font-bold uppercase tracking-wider text-amber-400">Reminder Alert</span>
+                    <span id="alertTimeLabel" class="text-xs text-stone-400"></span>
+                </div>
+                <p id="alertNoteTitle" class="font-semibold text-base text-white truncate mt-0.5">Task reminder</p>
+                <p id="alertNoteDate" class="text-xs text-stone-300 mt-0.5"></p>
+                <div class="flex items-center gap-2 mt-3">
+                    <button id="snoozeReminderBtn" class="px-3 py-1.5 rounded-lg bg-stone-700 hover:bg-stone-600 text-xs font-medium text-white transition">
+                        Snooze 5 min
+                    </button>
+                    <button id="dismissReminderBtn" class="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-xs font-bold text-stone-950 transition">
+                        Dismiss
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Top Application Header -->
+    <header class="bg-white/85 backdrop-blur-md border-b border-stone-200/80 sticky top-0 z-30">
+        <div class="max-w-[1600px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+            <!-- Brand -->
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-amber-300 border border-amber-400 shadow-sm flex items-center justify-center -rotate-3">
+                    <svg class="w-5 h-5 text-stone-800" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>
+                    </svg>
+                </div>
+            <!-- Right Header Controls: Sync Status, Google Drive, Reminders Drawer & Notification Permission -->
+            <div class="flex items-center gap-1.5 sm:gap-2.5">
+                <!-- Live Offline / Google Drive Sync Status Pill -->
+                <button id="openDriveSyncModalBtn" title="Configure or Trigger Google Drive Sync" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold bg-stone-100 hover:bg-stone-200/80 text-stone-700 border border-stone-200/90 transition">
+                    <span id="syncStatusDot" class="w-2 h-2 rounded-full bg-stone-400 shrink-0"></span>
+                    <span id="syncStatusText" class="max-w-[115px] sm:max-w-none truncate">Local Mode</span>
+                </button>
+
+                <button id="enableNotifyBtn" title="Enable Browser Notifications" class="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200 transition">
+                    <svg class="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
+                    </svg>
+                    <span id="notifyBtnText">Enable Alerts</span>
+                </button>
+
+                <button id="toggleRemindersDrawerBtn" class="relative inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-stone-900 hover:bg-stone-800 text-white shadow-sm transition">
+                    <svg class="w-4 h-4 text-amber-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    <span class="hidden sm:inline">Reminders</span>
+                    <span id="upcomingRemindersCount" class="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-amber-400 text-stone-950">0</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Dual-Pane Workspace -->
+    <main class="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        
+        <!-- LEFT PANE: Unscheduled Sticky Notes Board -->
+        <section id="unscheduledDropZone" class="board-dropzone lg:col-span-5 xl:col-span-4 corkboard-surface rounded-3xl border border-stone-300/80 shadow-sm p-4 sm:p-5 flex flex-col gap-4 transition-all">
+            <div class="flex items-center justify-between">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h2 class="font-bold text-base sm:text-lg text-stone-900">Unscheduled Notes</h2>
+                        <span id="unscheduledCountBadge" class="px-2 py-0.5 rounded-full text-xs font-bold bg-stone-800 text-white">0</span>
+                    </div>
+                    <p class="text-xs text-stone-500 mt-0.5">No date assigned yet. Drag onto calendar to schedule.</p>
+                </div>
+                <button id="toggleNewNoteFormBtn" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-stone-950 font-semibold text-xs sm:text-sm shadow-sm transition">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+                    </svg>
+                    <span>New Note</span>
+                </button>
+            </div>
+
+            <!-- Quick Sticky Note Creator Card -->
+            <form id="newNoteForm" class="bg-white/95 rounded-2xl p-3.5 sm:p-4 border border-stone-200/90 shadow-sm space-y-3">
+                <div>
+                    <label for="noteTextInput" class="sr-only">Sticky note text</label>
+                    <textarea id="noteTextInput" rows="2" required placeholder="Jot down a task or idea... (no date needed yet)" class="w-full text-sm bg-stone-50/70 border border-stone-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white resize-none placeholder:text-stone-400"></textarea>
+                </div>
+
+                <!-- Color Picker & Optional Date/Reminder Row -->
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <!-- Note Color Swatches -->
+                    <div class="flex items-center gap-1.5" role="radiogroup" aria-label="Sticky note color">
+                        <button type="button" data-color="yellow" class="color-swatch w-6 h-6 rounded-full bg-[#FEF08A] border-2 border-stone-800 scale-110 transition" title="Sunny Yellow"></button>
+                        <button type="button" data-color="mint" class="color-swatch w-6 h-6 rounded-full bg-[#BBF7D0] border border-stone-300 hover:scale-110 transition" title="Fresh Mint"></button>
+                        <button type="button" data-color="coral" class="color-swatch w-6 h-6 rounded-full bg-[#FECDD3] border border-stone-300 hover:scale-110 transition" title="Warm Coral"></button>
+                        <button type="button" data-color="sky" class="color-swatch w-6 h-6 rounded-full bg-[#BAE6FD] border border-stone-300 hover:scale-110 transition" title="Sky Blue"></button>
+                        <button type="button" data-color="lavender" class="color-swatch w-6 h-6 rounded-full bg-[#E9D5FF] border border-stone-300 hover:scale-110 transition" title="Soft Lavender"></button>
+                    </div>
+
+                    <!-- Optional Date & Reminder Toggle -->
+                    <div class="flex items-center gap-1.5">
+                        <button type="button" id="toggleOptionalFieldsBtn" class="text-xs font-medium text-stone-600 hover:text-stone-900 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200/80 transition inline-flex items-center gap-1">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+                            </svg>
+                            <span id="optionalFieldsLabel">+ Date / Reminder</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Collapsible Optional Date & Reminder Inputs (Default blank so notes stay unscheduled unless chosen!) -->
+                <div id="optionalFieldsContainer" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-stone-100">
+                    <div>
+                        <label class="block text-[11px] font-semibold text-stone-500 mb-1">Date (Optional)</label>
+                        <input type="date" id="noteDateInput" class="w-full text-xs bg-stone-50 border border-stone-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-amber-400">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold text-stone-500 mb-1">Reminder Time (Optional)</label>
+                        <input type="time" id="noteTimeInput" class="w-full text-xs bg-stone-50 border border-stone-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-amber-400">
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between pt-1">
+                    <span class="text-[11px] text-stone-400">Tip: Leave date empty to keep on board</span>
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold shadow-sm transition">
+                        Pin Sticky Note
+                    </button>
+                </div>
+            </form>
+
+            <!-- Unscheduled Sticky Notes Grid -->
+            <div id="unscheduledNotesGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3.5 min-h-[240px] content-start">
+                <!-- Sticky notes rendered dynamically here -->
+            </div>
+
+            <!-- Empty State for Unscheduled Board -->
+            <div id="unscheduledEmptyState" class="hidden flex-col items-center justify-center text-center py-10 px-4 border-2 border-dashed border-stone-300 rounded-2xl">
+                <div class="w-12 h-12 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mb-2">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                    </svg>
+                </div>
+                <p class="text-sm font-semibold text-stone-700">No unscheduled sticky notes</p>
+                <p class="text-xs text-stone-500 mt-1 max-w-[230px]">Create a note above without a date, or drag a scheduled note back here to unschedule it.</p>
+            </div>
+        </section>
+
+        <!-- RIGHT PANE: Interactive Monthly Calendar -->
+        <section class="lg:col-span-7 xl:col-span-8 bg-white rounded-3xl border border-stone-200/90 shadow-sm p-4 sm:p-6 flex flex-col gap-4">
+            <!-- Calendar Header & Controls -->
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                    <h2 id="calendarMonthYearTitle" class="text-xl sm:text-2xl font-bold text-stone-900 tracking-tight">December 2026</h2>
+                    <span class="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200/80">
+                        <svg class="w-3.5 h-3.5 text-amber-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 0V11m0-5.5a1.5 1.5 0 013 0v3m0 0V11"/>
+                        </svg>
+                        Drop sticky notes on any day
+                    </span>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <button id="prevMonthBtn" class="p-2 rounded-xl border border-stone-200 hover:bg-stone-100 text-stone-700 transition" aria-label="Previous Month">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/>
+                        </svg>
+                    </button>
+                    <button id="todayBtn" class="px-3.5 py-1.5 rounded-xl border border-stone-200 hover:bg-stone-100 text-xs sm:text-sm font-semibold text-stone-800 transition">
+                        Today
+                    </button>
+                    <button id="nextMonthBtn" class="p-2 rounded-xl border border-stone-200 hover:bg-stone-100 text-stone-700 transition" aria-label="Next Month">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Days of Week Header -->
+            <div class="grid grid-cols-7 gap-1.5 sm:gap-2 text-center">
+                <div class="text-xs font-bold uppercase tracking-wider text-stone-400 py-1">Sun</div>
+                <div class="text-xs font-bold uppercase tracking-wider text-stone-400 py-1">Mon</div>
+                <div class="text-xs font-bold uppercase tracking-wider text-stone-400 py-1">Tue</div>
+                <div class="text-xs font-bold uppercase tracking-wider text-stone-400 py-1">Wed</div>
+                <div class="text-xs font-bold uppercase tracking-wider text-stone-400 py-1">Thu</div>
+                <div class="text-xs font-bold uppercase tracking-wider text-stone-400 py-1">Fri</div>
+                <div class="text-xs font-bold uppercase tracking-wider text-stone-400 py-1">Sat</div>
+            </div>
+
+            <!-- Calendar Grid Cells -->
+            <div id="calendarGrid" class="grid grid-cols-7 gap-1.5 sm:gap-2">
+                <!-- Day cells rendered dynamically -->
+            </div>
+        </section>
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL 1: MANDATORY DRAG-AND-DROP INTENTION CONFIRMATION MODAL         -->
+    <!-- ===================================================================== -->
+    <div id="dragConfirmModal" class="hidden fixed inset-0 z-50 bg-stone-950/55 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="dragConfirmTitle">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-stone-200 transform transition-all">
+            <div class="flex items-center gap-3 mb-4">
+                <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                </div>
+                <div>
+                    <h3 id="dragConfirmTitle" class="text-lg font-bold text-stone-900">Confirm Your Action</h3>
+                    <p class="text-xs text-stone-500">Verifying your drag-and-drop was intentional</p>
+                </div>
+            </div>
+
+            <div class="bg-stone-50 rounded-2xl p-4 border border-stone-200/80 mb-5">
+                <p id="dragConfirmMessage" class="text-sm text-stone-700 leading-relaxed">
+                    Did you intend to schedule this sticky note?
+                </p>
+            </div>
+
+            <div class="flex items-center justify-end gap-2.5">
+                <button id="dragCancelBtn" type="button" class="px-4 py-2.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-sm font-semibold text-stone-700 transition">
+                    Cancel
+                </button>
+                <button id="dragConfirmBtn" type="button" class="px-5 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-sm font-semibold text-white shadow-sm transition">
+                    Yes, Confirm
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL 2: DAY DETAILS & ADD/EDIT TASK FOR SELECTED DATE                -->
+    <!-- ===================================================================== -->
+    <div id="dayDetailModal" class="hidden fixed inset-0 z-40 bg-stone-950/50 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+        <div class="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-stone-200 max-h-[90vh] flex flex-col">
+            <div class="flex items-center justify-between pb-3 border-b border-stone-100">
+                <div>
+                    <span class="text-xs font-bold uppercase tracking-wider text-amber-600">Scheduled Notes</span>
+                    <h3 id="dayDetailDateHeading" class="text-xl font-bold text-stone-900">Thursday, Dec 10, 2026</h3>
+                </div>
+                <button id="closeDayDetailBtn" class="p-2 rounded-xl hover:bg-stone-100 text-stone-500 transition" aria-label="Close">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Add Note Directly to This Date -->
+            <form id="dayModalAddForm" class="mt-4 bg-stone-50 p-3.5 rounded-2xl border border-stone-200/80 space-y-2.5">
+                <div class="flex gap-2">
+                    <input type="text" id="dayModalTaskInput" required placeholder="Add a sticky note directly to this date..." class="flex-1 text-sm bg-white border border-stone-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-amber-400">
+                    <input type="time" id="dayModalTimeInput" title="Optional reminder time" class="text-xs bg-white border border-stone-200 rounded-xl px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-amber-400">
+                </div>
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-1.5">
+                        <button type="button" data-modal-color="yellow" class="modal-color-swatch w-5 h-5 rounded-full bg-[#FEF08A] border-2 border-stone-800"></button>
+                        <button type="button" data-modal-color="mint" class="modal-color-swatch w-5 h-5 rounded-full bg-[#BBF7D0] border border-stone-300"></button>
+                        <button type="button" data-modal-color="coral" class="modal-color-swatch w-5 h-5 rounded-full bg-[#FECDD3] border border-stone-300"></button>
+                        <button type="button" data-modal-color="sky" class="modal-color-swatch w-5 h-5 rounded-full bg-[#BAE6FD] border border-stone-300"></button>
+                        <button type="button" data-modal-color="lavender" class="modal-color-swatch w-5 h-5 rounded-full bg-[#E9D5FF] border border-stone-300"></button>
+                    </div>
+                    <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold transition">
+                        + Add to Date
+                    </button>
+                </div>
+            </form>
+
+            <!-- List of Notes on Selected Date -->
+            <div id="dayDetailNotesList" class="mt-4 flex-1 overflow-y-auto space-y-3 pr-1 min-h-[140px]">
+                <!-- Rendered dynamically -->
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL 3: EDIT STICKY NOTE MODAL (INLINE / FULL OPTIONS)               -->
+    <!-- ===================================================================== -->
+    <div id="editNoteModal" class="hidden fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-stone-200">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-lg font-bold text-stone-900">Edit Sticky Note</h3>
+                <button id="closeEditModalBtn" class="p-1.5 rounded-xl hover:bg-stone-100 text-stone-500">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+            <form id="editNoteForm" class="space-y-4">
+                <input type="hidden" id="editNoteId">
+                <div>
+                    <label class="block text-xs font-semibold text-stone-600 mb-1">Task / Note Content</label>
+                    <textarea id="editNoteText" rows="3" required class="w-full text-sm bg-stone-50 border border-stone-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-amber-400"></textarea>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-stone-600 mb-1">Assigned Date</label>
+                        <input type="date" id="editNoteDate" class="w-full text-xs bg-stone-50 border border-stone-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-amber-400">
+                        <button type="button" id="clearEditDateBtn" class="text-[11px] text-amber-700 hover:underline mt-1">Clear date (unschedule)</button>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-stone-600 mb-1">Reminder Time</label>
+                        <input type="time" id="editNoteTime" class="w-full text-xs bg-stone-50 border border-stone-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-amber-400">
+                        <button type="button" id="clearEditTimeBtn" class="text-[11px] text-stone-500 hover:underline mt-1">Clear reminder</button>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-stone-600 mb-1.5">Sticky Color</label>
+                    <div class="flex items-center gap-2">
+                        <button type="button" data-edit-color="yellow" class="edit-color-swatch w-7 h-7 rounded-full bg-[#FEF08A] border border-stone-300"></button>
+                        <button type="button" data-edit-color="mint" class="edit-color-swatch w-7 h-7 rounded-full bg-[#BBF7D0] border border-stone-300"></button>
+                        <button type="button" data-edit-color="coral" class="edit-color-swatch w-7 h-7 rounded-full bg-[#FECDD3] border border-stone-300"></button>
+                        <button type="button" data-edit-color="sky" class="edit-color-swatch w-7 h-7 rounded-full bg-[#BAE6FD] border border-stone-300"></button>
+                        <button type="button" data-edit-color="lavender" class="edit-color-swatch w-7 h-7 rounded-full bg-[#E9D5FF] border border-stone-300"></button>
+                    </div>
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" id="cancelEditModalBtn" class="px-4 py-2 rounded-xl border border-stone-200 text-xs font-semibold text-stone-700 hover:bg-stone-100">Cancel</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold">Save Changes</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- SLIDE-OVER DRAWER: UPCOMING REMINDERS                                 -->
+    <!-- ===================================================================== -->
+    <div id="remindersDrawer" class="hidden fixed inset-0 z-50 bg-stone-950/40 backdrop-blur-xs flex justify-end">
+        <div class="bg-white w-full max-w-md h-full shadow-2xl border-l border-stone-200 p-5 sm:p-6 flex flex-col">
+            <div class="flex items-center justify-between pb-4 border-b border-stone-100">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <h3 class="font-bold text-lg text-stone-900">Active Reminders</h3>
+                        <p class="text-xs text-stone-500">Scheduled alerts for your sticky notes</p>
+                    </div>
+                </div>
+                <button id="closeRemindersDrawerBtn" class="p-2 rounded-xl hover:bg-stone-100 text-stone-500">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+
+            <div id="remindersDrawerList" class="flex-1 overflow-y-auto py-4 space-y-3">
+                <!-- Populated dynamically -->
+            </div>
+
+            <div class="pt-3 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500">
+                <span>Checks automatically every 5 seconds</span>
+                <button id="testSoundBtn" class="text-amber-700 font-semibold hover:underline">Test Chime</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL 4: OFFLINE-FIRST & GOOGLE DRIVE CLOUD SYNC MODAL                -->
+    <!-- ===================================================================== -->
+    <div id="driveSyncModal" class="hidden fixed inset-0 z-50 bg-stone-950/55 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="driveModalTitle">
+        <div class="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-stone-200 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between pb-3 border-b border-stone-100">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-10 h-10 rounded-2xl bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <h3 id="driveModalTitle" class="text-lg font-bold text-stone-900">Offline & Google Drive Sync</h3>
+                        <p class="text-xs text-stone-500">Works offline anywhere &bull; Auto-backs up when online</p>
+                    </div>
+                </div>
+                <button id="closeDriveModalBtn" class="p-2 rounded-xl hover:bg-stone-100 text-stone-500">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Live Connection & Queue Banner -->
+            <div class="mt-4 p-3.5 rounded-2xl bg-stone-50 border border-stone-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span id="modalNetworkBadge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">Online</span>
+                        <span id="modalSyncStateLabel" class="text-xs font-semibold text-stone-800">Not connected to Drive</span>
+                    </div>
+                    <p id="modalLastSyncedLabel" class="text-[11px] text-stone-500 mt-1">All notes are always saved locally on this device first.</p>
+                </div>
+                <button id="syncNowBtn" type="button" class="px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-40 text-white text-xs font-semibold shrink-0 transition">
+                    Sync Now
+                </button>
+            </div>
+
+            <!-- Google Cloud Client ID Configuration -->
+            <div class="mt-4 space-y-3">
+                <div>
+                    <label for="googleClientIdInput" class="block text-xs font-bold text-stone-700 mb-1">Google OAuth 2.0 Client ID</label>
+                    <div class="flex gap-2">
+                        <input type="text" id="googleClientIdInput" placeholder="123456789-abc...apps.googleusercontent.com" class="flex-1 text-xs bg-stone-50 border border-stone-200 rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-amber-400">
+                        <button id="saveClientIdBtn" type="button" class="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-bold transition">
+                            Save
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <button id="connectGoogleDriveBtn" type="button" class="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-sm transition">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M12.545,10.239v3.821h5.445c-0.712,2.315-2.647,3.972-5.445,3.972c-3.332,0-6.033-2.701-6.033-6.032s2.701-6.032,6.033-6.032c1.498,0,2.866,0.549,3.921,1.453l2.814-2.814C17.503,2.988,15.139,2,12.545,2C7.021,2,2.543,6.477,2.543,12s4.478,10,10.002,10c8.396,0,10.249-7.85,9.426-11.748L12.545,10.239z"/>
+                        </svg>
+                        <span id="connectDriveBtnText">Connect Google Drive</span>
+                    </button>
+                    <button id="disconnectDriveBtn" type="button" class="hidden px-3 py-2.5 rounded-xl border border-stone-200 hover:bg-stone-100 text-xs font-semibold text-stone-600">
+                        Disconnect
+                    </button>
+                </div>
+            </div>
+
+            <!-- Collapsible Setup Guide for Laptop + Phone Sync -->
+            <details class="mt-4 bg-amber-50/70 border border-amber-200/80 rounded-2xl p-3.5 text-xs text-stone-700">
+                <summary class="font-bold text-amber-950 cursor-pointer select-none">How to enable free Laptop &amp; Phone Cloud Sync (4 Steps)</summary>
+                <ol class="list-decimal list-inside space-y-1.5 mt-2.5 text-[11px] leading-relaxed text-stone-700">
+                    <li>Host this single HTML file on a free HTTPS URL (such as <strong>GitHub Pages</strong>, <strong>Netlify Drop</strong>, or <strong>Vercel</strong>) so both your phone and laptop can open the same link and install it to your Home Screen.</li>
+                    <li>Go to <strong>console.cloud.google.com</strong>, create a project, and enable the <strong>Google Drive API</strong>.</li>
+                    <li>Under <strong>Credentials &rarr; Create Credentials &rarr; OAuth Client ID (Web Application)</strong>, add your hosted URL (or <code>http://localhost:8000</code>) to <strong>Authorized JavaScript origins</strong>.</li>
+                    <li>Paste the generated <strong>Client ID</strong> above and click <strong>Connect Google Drive</strong>. Your notes will save to <code>stickynotes-backup.json</code> in your Drive and auto-sync whenever you come back online!</li>
+                </ol>
+            </details>
+
+            <!-- Manual JSON File Backup / Restore (Zero-Config Offline Fallback) -->
+            <div class="mt-4 pt-4 border-t border-stone-100">
+                <p class="text-xs font-bold text-stone-700 mb-2">Manual File Backup (Zero-Setup Alternative)</p>
+                <div class="flex items-center gap-2">
+                    <button id="exportJsonBtn" type="button" class="flex-1 px-3 py-2 rounded-xl border border-stone-200 hover:bg-stone-100 text-xs font-semibold text-stone-700 transition">
+                        Export Backup (.json)
+                    </button>
+                    <label class="flex-1 px-3 py-2 rounded-xl border border-stone-200 hover:bg-stone-100 text-xs font-semibold text-stone-700 text-center cursor-pointer transition">
+                        Import Backup (.json)
+                        <input type="file" id="importJsonInput" accept=".json,application/json" class="hidden">
+                    </label>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Subtle Toast Notification -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <script>
+        /**
+         * StickyNote Planner Application — Offline-First + Google Drive Sync Edition
+         * Architecture:
+         * 1. Offline-first LocalStorage with per-note updatedAt timestamps & deletedIds tombstone tracking
+         * 2. Automatic online reconnection listener & debounced background sync to Google Drive (`stickynotes-backup.json`)
+         * 3. Smart timestamp merge so edits made offline on Phone + Laptop merge cleanly without overwriting
+         * 4. Desktop HTML5 Drag-and-Drop + Mobile Touch Drag-and-Drop with Mandatory Confirmation Modal
+         * 5. Live Reminder Checker with Web Audio API (Tone.js) & Browser Notifications
+         */
+
+        // =========================================================================
+        // STATE & CONSTANTS
+        // =========================================================================
+        const STORAGE_KEY = 'stickynote_planner_notes_v1';
+        const SYNC_META_KEY = 'stickynote_planner_sync_meta_v1';
+        const DRIVE_BACKUP_FILENAME = 'stickynotes-backup.json';
+        const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+
+        const COLOR_STYLES = {
+            yellow: { bg: 'bg-[#FEF08A]', border: 'border-[#FDE047]', badge: 'bg-amber-200/80 text-amber-950' },
+            mint: { bg: 'bg-[#BBF7D0]', border: 'border-[#86EFAC]', badge: 'bg-emerald-200/80 text-emerald-950' },
+            coral: { bg: 'bg-[#FECDD3]', border: 'border-[#FDA4AF]', badge: 'bg-rose-200/80 text-rose-950' },
+            sky: { bg: 'bg-[#BAE6FD]', border: 'border-[#7DD3FC]', badge: 'bg-sky-200/80 text-sky-950' },
+            lavender: { bg: 'bg-[#E9D5FF]', border: 'border-[#D8B4FE]', badge: 'bg-purple-200/80 text-purple-950' }
+        };
+
+        let notes = [];
+        let syncMeta = {
+            clientId: '',
+            driveFileId: null,
+            pendingSync: false,
+            lastSyncedAt: null,
+            deletedIds: {} // { [noteId]: deletedTimestamp } for multi-device offline delete sync
+        };
+
+        // Google OAuth runtime state
+        let googleTokenClient = null;
+        let googleAccessToken = null;
+        let isSyncingNow = false;
+        let autoSyncDebounceTimer = null;
+
+        let selectedCreateColor = 'yellow';
+        let selectedModalColor = 'yellow';
+        let selectedEditColor = 'yellow';
+
+        // Calendar view state
+        const todayObj = new Date();
+        let currentYear = todayObj.getFullYear();
+        let currentMonth = todayObj.getMonth(); // 0-indexed
+        let activeDayDetailDateStr = null;
+
+        // Drag and Drop state (Mouse + Mobile Touch)
+        let draggedNoteId = null;
+        let pendingDropAction = null; // { noteId, targetDateStr (null means unschedule), originalDateStr }
+        let touchDragState = null;
+
+        // Reminder state
+        let activeAlertNoteId = null;
+
+        // =========================================================================
+        // PERSISTENCE, OFFLINE QUEUE & INITIAL SAMPLE DATA
+        // =========================================================================
+        function loadSyncMeta() {
+            try {
+                const raw = localStorage.getItem(SYNC_META_KEY);
+                if (raw) {
+                    syncMeta = { ...syncMeta, ...JSON.parse(raw) };
+                }
+            } catch (e) {
+                console.error('Failed to load sync metadata:', e);
+            }
+        }
+
+        function saveSyncMeta() {
+            try {
+                localStorage.setItem(SYNC_META_KEY, JSON.stringify(syncMeta));
+            } catch (e) {
+                console.error('Failed to save sync metadata:', e);
+            }
+            updateSyncStatusUI();
+        }
+
+        function loadNotes() {
+            loadSyncMeta();
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    notes = JSON.parse(raw);
+                    return;
+                }
+            } catch (e) {
+                console.error('Failed to load notes from localStorage:', e);
+            }
+
+            // First-visit starter notes so user can immediately test dragging & confirmation
+            const todayStr = toLocalDateStr(new Date());
+            const tomorrow = new Date();
+            tomorrow.setDate(tomorrow.getDate() + 1);
+            const tomorrowStr = toLocalDateStr(tomorrow);
+            const nowTs = Date.now();
+
+            notes = [
+                {
+                    id: 'note-sample-1',
+                    text: 'Brainstorm weekend trip ideas & pack essentials',
+                    date: null, // Unscheduled!
+                    time: '',
+                    color: 'yellow',
+                    completed: false,
+                    reminderTriggered: false,
+                    createdAt: nowTs - 30000,
+                    updatedAt: nowTs - 30000
+                },
+                {
+                    id: 'note-sample-2',
+                    text: 'Call dentist to book checkup (Drag me to a date!)',
+                    date: null, // Unscheduled!
+                    time: '14:30',
+                    color: 'mint',
+                    completed: false,
+                    reminderTriggered: false,
+                    createdAt: nowTs - 20000,
+                    updatedAt: nowTs - 20000
+                },
+                {
+                    id: 'note-sample-3',
+                    text: 'Buy fresh groceries & coffee beans',
+                    date: null, // Unscheduled!
+                    time: '',
+                    color: 'coral',
+                    completed: false,
+                    reminderTriggered: false,
+                    createdAt: nowTs - 10000,
+                    updatedAt: nowTs - 10000
+                },
+                {
+                    id: 'note-sample-4',
+                    text: 'Project sync & review quarterly goals',
+                    date: todayStr,
+                    time: '10:00',
+                    color: 'sky',
+                    completed: false,
+                    reminderTriggered: false,
+                    createdAt: nowTs - 5000,
+                    updatedAt: nowTs - 5000
+                },
+                {
+                    id: 'note-sample-5',
+                    text: 'Evening workout & stretching session',
+                    date: tomorrowStr,
+                    time: '18:00',
+                    color: 'lavender',
+                    completed: false,
+                    reminderTriggered: false,
+                    createdAt: nowTs,
+                    updatedAt: nowTs
+                }
+            ];
+            saveNotes(false);
+        }
+
+        /**
+         * Saves notes to localStorage immediately (offline-safe) and queues Drive backup.
+         * @param {boolean} markDirty - Whether to mark pendingSync = true for Google Drive
+         */
+        function saveNotes(markDirty = true) {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+            } catch (e) {
+                console.error('Failed to save notes:', e);
+            }
+
+            if (markDirty) {
+                syncMeta.pendingSync = true;
+                saveSyncMeta();
+                scheduleDebouncedDriveSync();
+            } else {
+                updateSyncStatusUI();
+            }
+        }
+
+        // =========================================================================
+        // GOOGLE DRIVE REST API & OFFLINE AUTO-SYNC ENGINE
+        // =========================================================================
+        function updateSyncStatusUI() {
+            const dot = document.getElementById('syncStatusDot');
+            const text = document.getElementById('syncStatusText');
+            const modalNetBadge = document.getElementById('modalNetworkBadge');
+            const modalSyncLabel = document.getElementById('modalSyncStateLabel');
+            const modalLastSynced = document.getElementById('modalLastSyncedLabel');
+            const connectBtnText = document.getElementById('connectDriveBtnText');
+            const disconnectBtn = document.getElementById('disconnectDriveBtn');
+
+            const isOnline = navigator.onLine;
+
+            if (modalNetBadge) {
+                modalNetBadge.textContent = isOnline ? 'Online' : 'Offline';
+                modalNetBadge.className = isOnline
+                    ? 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800'
+                    : 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900';
+            }
+
+            if (!syncMeta.clientId) {
+                dot.className = 'w-2 h-2 rounded-full bg-stone-400 shrink-0';
+                text.textContent = isOnline ? 'Local Mode' : 'Offline (Local)';
+                if (modalSyncLabel) modalSyncLabel.textContent = 'Google Drive not configured (Local storage active)';
+                if (disconnectBtn) disconnectBtn.classList.add('hidden');
+                return;
+            }
+
+            if (googleAccessToken) {
+                if (connectBtnText) connectBtnText.textContent = 'Reconnect Google Drive';
+                if (disconnectBtn) disconnectBtn.classList.remove('hidden');
+            } else {
+                if (connectBtnText) connectBtnText.textContent = 'Connect Google Drive';
+                if (disconnectBtn) disconnectBtn.classList.add('hidden');
+            }
+
+            if (isSyncingNow) {
+                dot.className = 'w-2 h-2 rounded-full bg-sky-500 animate-ping shrink-0';
+                text.textContent = 'Syncing...';
+                if (modalSyncLabel) modalSyncLabel.textContent = 'Syncing with Google Drive...';
+            } else if (!isOnline) {
+                dot.className = 'w-2 h-2 rounded-full bg-amber-500 shrink-0';
+                text.textContent = syncMeta.pendingSync ? 'Offline • Queued' : 'Offline • Saved';
+                if (modalSyncLabel) {
+                    modalSyncLabel.textContent = syncMeta.pendingSync
+                        ? 'Offline: Changes saved locally & queued for auto-backup'
+                        : 'Offline: All changes saved locally';
+                }
+            } else if (!googleAccessToken) {
+                dot.className = 'w-2 h-2 rounded-full bg-amber-400 shrink-0';
+                text.textContent = syncMeta.pendingSync ? 'Tap to Sync Drive' : 'Drive Ready';
+                if (modalSyncLabel) {
+                    modalSyncLabel.textContent = syncMeta.pendingSync
+                        ? 'Back online! Tap "Connect Google Drive" to upload offline changes'
+                        : 'Online — Click Connect Google Drive to sync';
+                }
+            } else if (syncMeta.pendingSync) {
+                dot.className = 'w-2 h-2 rounded-full bg-amber-500 shrink-0';
+                text.textContent = 'Pending Backup...';
+                if (modalSyncLabel) modalSyncLabel.textContent = 'Uploading latest changes to Google Drive...';
+            } else {
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-500 shrink-0';
+                text.textContent = 'Drive Synced';
+                if (modalSyncLabel) modalSyncLabel.textContent = 'Connected & synced with Google Drive';
+            }
+
+            if (modalLastSynced) {
+                modalLastSynced.textContent = syncMeta.lastSyncedAt
+                    ? `Last backed up: ${new Date(syncMeta.lastSyncedAt).toLocaleString()}`
+                    : 'All notes are always saved locally on this device first.';
+            }
+        }
+
+        function initGoogleTokenClient() {
+            if (!syncMeta.clientId || typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
+                return false;
+            }
+            googleTokenClient = google.accounts.oauth2.initTokenClient({
+                client_id: syncMeta.clientId,
+                scope: DRIVE_SCOPE,
+                callback: async (tokenResponse) => {
+                    if (tokenResponse && tokenResponse.access_token) {
+                        googleAccessToken = tokenResponse.access_token;
+                        updateSyncStatusUI();
+                        showToast('Connected to Google Drive! Syncing...');
+                        await syncWithGoogleDrive();
+                    }
+                }
+            });
+            return true;
+        }
+
+        function requestGoogleDriveAuth(silent = false) {
+            if (!syncMeta.clientId) {
+                document.getElementById('driveSyncModal').classList.remove('hidden');
+                showToast('Enter your Google OAuth Client ID first');
+                return;
+            }
+            if (!googleTokenClient && !initGoogleTokenClient()) {
+                showToast('Google Identity script still loading — try again in a second');
+                return;
+            }
+            googleTokenClient.requestAccessToken({ prompt: silent ? '' : 'consent' });
+        }
+
+        function scheduleDebouncedDriveSync() {
+            if (autoSyncDebounceTimer) clearTimeout(autoSyncDebounceTimer);
+            if (!navigator.onLine || !googleAccessToken) return;
+
+            autoSyncDebounceTimer = setTimeout(() => {
+                syncWithGoogleDrive();
+            }, 1800);
+        }
+
+        /**
+         * Two-way smart timestamp merge between local offline notes and Google Drive backup file.
+         */
+        async function syncWithGoogleDrive() {
+            if (!navigator.onLine || !googleAccessToken || isSyncingNow) return;
+
+            isSyncingNow = true;
+            updateSyncStatusUI();
+
+            try {
+                // 1. Find existing stickynotes-backup.json on Google Drive
+                let fileId = syncMeta.driveFileId;
+                if (!fileId) {
+                    const query = encodeURIComponent(`name='${DRIVE_BACKUP_FILENAME}' and trashed=false`);
+                    const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,modifiedTime)`, {
+                        headers: { Authorization: `Bearer ${googleAccessToken}` }
+                    });
+                    if (searchRes.status === 401) {
+                        googleAccessToken = null;
+                        throw new Error('Session expired — tap Drive Sync to reconnect');
+                    }
+                    const searchData = await searchRes.json();
+                    if (searchData.files && searchData.files.length > 0) {
+                        fileId = searchData.files[0].id;
+                        syncMeta.driveFileId = fileId;
+                    }
+                }
+
+                // 2. Download remote backup if it exists and merge by per-note updatedAt + deletedIds
+                if (fileId) {
+                    const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+                        headers: { Authorization: `Bearer ${googleAccessToken}` }
+                    });
+                    if (fileRes.ok) {
+                        const remotePayload = await fileRes.json();
+                        mergeRemoteBackup(remotePayload);
+                    } else if (fileRes.status === 404) {
+                        fileId = null;
+                        syncMeta.driveFileId = null;
+                    }
+                }
+
+                // 3. Upload merged state back to Google Drive
+                const payload = JSON.stringify({
+                    app: 'StickyNotePlanner',
+                    updatedAt: Date.now(),
+                    notes,
+                    deletedIds: syncMeta.deletedIds || {}
+                });
+
+                if (fileId) {
+                    const updateRes = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`, {
+                        method: 'PATCH',
+                        headers: {
+                            Authorization: `Bearer ${googleAccessToken}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: payload
+                    });
+                    if (!updateRes.ok) throw new Error('Failed to update Drive backup');
+                } else {
+                    const metadata = {
+                        name: DRIVE_BACKUP_FILENAME,
+                        mimeType: 'application/json'
+                    };
+                    const boundary = '-------StickyNoteBoundary' + Date.now();
+                    const multipartBody =
+                        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
+                        `${JSON.stringify(metadata)}\r\n` +
+                        `--${boundary}\r\nContent-Type: application/json\r\n\r\n` +
+                        `${payload}\r\n--${boundary}--`;
+
+                    const createRes = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+                        method: 'POST',
+                        headers: {
+                            Authorization: `Bearer ${googleAccessToken}`,
+                            'Content-Type': `multipart/related; boundary=${boundary}`
+                        },
+                        body: multipartBody
+                    });
+                    if (!createRes.ok) throw new Error('Failed to create Drive backup file');
+                    const createdFile = await createRes.json();
+                    syncMeta.driveFileId = createdFile.id;
+                }
+
+                syncMeta.pendingSync = false;
+                syncMeta.lastSyncedAt = Date.now();
+                saveSyncMeta();
+                refreshAllViews();
+                showToast('Synced with Google Drive');
+            } catch (err) {
+                console.error('Google Drive sync error:', err);
+                showToast(err.message || 'Drive sync paused — saved locally');
+            } finally {
+                isSyncingNow = false;
+                updateSyncStatusUI();
+            }
+        }
+
+        function mergeRemoteBackup(remotePayload) {
+            if (!remotePayload || !Array.isArray(remotePayload.notes)) return;
+
+            const mergedDeleted = { ...(remotePayload.deletedIds || {}), ...(syncMeta.deletedIds || {}) };
+            const noteMap = new Map();
+
+            // Insert local notes first
+            for (const n of notes) {
+                noteMap.set(n.id, n);
+            }
+
+            // Merge remote notes by latest updatedAt
+            for (const rn of remotePayload.notes) {
+                const deletedAt = mergedDeleted[rn.id];
+                const remoteUpdated = rn.updatedAt || rn.createdAt || 0;
+                if (deletedAt && deletedAt >= remoteUpdated) {
+                    continue; // Deleted more recently than remote edit
+                }
+
+                const localNote = noteMap.get(rn.id);
+                if (!localNote) {
+                    noteMap.set(rn.id, rn);
+                } else {
+                    const localUpdated = localNote.updatedAt || localNote.createdAt || 0;
+                    if (remoteUpdated > localUpdated) {
+                        noteMap.set(rn.id, rn);
+                    }
+                }
+            }
+
+            // Filter out any notes deleted on remote
+            const finalNotes = [];
+            for (const [id, note] of noteMap.entries()) {
+                const deletedAt = mergedDeleted[id];
+                const noteUpdated = note.updatedAt || note.createdAt || 0;
+                if (deletedAt && deletedAt >= noteUpdated) continue;
+                finalNotes.push(note);
+            }
+
+            finalNotes.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            notes = finalNotes;
+            syncMeta.deletedIds = mergedDeleted;
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+        }
+
+        // Listen for device going offline / coming back online
+        window.addEventListener('online', () => {
+            updateSyncStatusUI();
+            if (syncMeta.clientId) {
+                if (googleAccessToken) {
+                    showToast('Back online! Auto-syncing to Google Drive...');
+                    syncWithGoogleDrive();
+                } else if (syncMeta.pendingSync) {
+                    showToast('Back online! Tap "Tap to Sync Drive" in header to backup.');
+                }
+            } else {
+                showToast('Back online');
+            }
+        });
+
+        window.addEventListener('offline', () => {
+            updateSyncStatusUI();
+            showToast('You are offline — changes save locally & sync when back online');
+        });
+
+        // =========================================================================
+        // DATE & TIME FORMATTING HELPERS
+        // =========================================================================
+        function toLocalDateStr(dateObj) {
+            const y = dateObj.getFullYear();
+            const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+            const d = String(dateObj.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        function formatHumanDate(dateStr) {
+            if (!dateStr) return 'No date';
+            const [y, m, d] = dateStr.split('-').map(Number);
+            const dt = new Date(y, m - 1, d);
+            return dt.toLocaleDateString('en-US', {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric'
+            });
+        }
+
+        function formatTime12h(time24) {
+            if (!time24) return '';
+            const [hStr, mStr] = time24.split(':');
+            let h = parseInt(hStr, 10);
+            const ampm = h >= 12 ? 'PM' : 'AM';
+            h = h % 12 || 12;
+            return `${h}:${mStr} ${ampm}`;
+        }
+
+        // =========================================================================
+        // UI NOTIFICATIONS & SOUND CHIME
+        // =========================================================================
+        function showToast(message) {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            toast.className = 'bg-stone-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg border border-stone-700 transition-all duration-300 opacity-0 translate-y-2';
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('opacity-0', 'translate-y-2');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 2800);
+        }
+
+        async function playReminderChime() {
+            try {
+                if (typeof Tone !== 'undefined') {
+                    await Tone.start();
+                    const synth = new Tone.PolySynth(Tone.Synth, {
+                        oscillator: { type: 'sine' },
+                        envelope: { attack: 0.02, decay: 0.3, sustain: 0.1, release: 0.8 }
+                    }).toDestination();
+                    const now = Tone.now();
+                    synth.triggerAttackRelease('C5', '8n', now);
+        function saveNotes() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+            } catch (e) {
+                console.error('Failed to save notes:', e);
+            }
+        }
+
+        // =========================================================================
+        // RENDERING: UNSCHEDULED STICKY NOTES BOARD
+        // =========================================================================
+        function renderUnscheduledBoard() {
+            const grid = document.getElementById('unscheduledNotesGrid');
+            const emptyState = document.getElementById('unscheduledEmptyState');
+            const badge = document.getElementById('unscheduledCountBadge');
+
+            const unscheduled = notes.filter(n => !n.date);
+            badge.textContent = unscheduled.length;
+
+            grid.innerHTML = '';
+
+            if (unscheduled.length === 0) {
+                grid.classList.add('hidden');
+                emptyState.classList.remove('hidden');
+                emptyState.classList.add('flex');
+                return;
+            }
+
+            grid.classList.remove('hidden');
+            emptyState.classList.add('hidden');
+            emptyState.classList.remove('flex');
+
+            unscheduled.forEach(note => {
+                const style = COLOR_STYLES[note.color] || COLOR_STYLES.yellow;
+                const card = document.createElement('div');
+                card.className = `sticky-note ${style.bg} ${style.border} border rounded-2xl p-3.5 pt-4 cursor-grab active:cursor-grabbing flex flex-col justify-between gap-2.5 select-none`;
+                card.draggable = true;
+                card.dataset.noteId = note.id;
+                // Drag Events (Desktop HTML5 + Mobile Touch Drag-and-Drop)
+                card.addEventListener('dragstart', handleDragStart);
+                card.addEventListener('dragend', handleDragEnd);
+                attachTouchDragHandlers(card, note.id);
+
+                card.innerHTML = `
+                    <div class="flex items-start gap-2.5">
+                        <input type="checkbox" ${note.completed ? 'checked' : ''} 
+                            aria-label="Mark completed"
+                            class="note-checkbox mt-1 w-4 h-4 rounded border-stone-400 text-stone-900 focus:ring-stone-700 cursor-pointer shrink-0">
+                        <p class="note-text flex-1 text-sm font-medium text-stone-900 break-words leading-snug ${note.completed ? 'line-through opacity-55' : ''}">${escapeHtml(note.text)}</p>
+                    </div>
+
+                    <div class="flex items-center justify-between gap-1 pt-1.5 border-t border-black/10 text-[11px]">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/60 text-stone-700 font-medium">
+                                <svg class="w-3 h-3 text-stone-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+                                </svg>
+                                No date
+                            </span>
+                            ${note.time ? `
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-900/10 text-stone-900 font-semibold">
+                                    <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                    </svg>
+                                    ${formatTime12h(note.time)}
+                                </span>
+                            ` : ''}
+                        </div>
+
+                        <div class="flex items-center gap-1 shrink-0">
+                            <button type="button" class="edit-note-btn p-1 rounded-lg hover:bg-black/10 text-stone-700 transition" title="Edit / Assign Date">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/>
+                                </svg>
+                            </button>
+                            <button type="button" class="delete-note-btn p-1 rounded-lg hover:bg-rose-500/20 text-stone-700 hover:text-rose-800 transition" title="Delete Note">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                `;
+
+                // Event listeners on card controls
+                card.querySelector('.note-checkbox').addEventListener('change', (e) => {
+                    e.stopPropagation();
+                    toggleNoteCompleted(note.id);
+                });
+                card.querySelector('.edit-note-btn').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    openEditNoteModal(note.id);
+                });
+                card.querySelector('.delete-note-btn').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    deleteNote(note.id);
+                });
+
+                grid.appendChild(card);
+            });
+        }
+
+        // =========================================================================
+        // RENDERING: MONTHLY CALENDAR
+        // =========================================================================
+        function renderCalendar() {
+            const grid = document.getElementById('calendarGrid');
+            const title = document.getElementById('calendarMonthYearTitle');
+
+            const monthDate = new Date(currentYear, currentMonth, 1);
+            title.textContent = monthDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+            const firstDayIndex = monthDate.getDay(); // 0 (Sun) - 6 (Sat)
+            const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+            const prevMonthDays = new Date(currentYear, currentMonth, 0).getDate();
+
+            const todayStr = toLocalDateStr(new Date());
+            grid.innerHTML = '';
+
+            // Total cells: 35 or 42
+            const totalCells = Math.ceil((firstDayIndex + daysInMonth) / 7) * 7;
+
+            for (let i = 0; i < totalCells; i++) {
+                let cellDateObj;
+                let isCurrentMonth = true;
+
+                if (i < firstDayIndex) {
+                    const dayNum = prevMonthDays - firstDayIndex + i + 1;
+                    cellDateObj = new Date(currentYear, currentMonth - 1, dayNum);
+                    isCurrentMonth = false;
+                } else if (i >= firstDayIndex + daysInMonth) {
+                    const dayNum = i - (firstDayIndex + daysInMonth) + 1;
+                    cellDateObj = new Date(currentYear, currentMonth + 1, dayNum);
+                    isCurrentMonth = false;
+                } else {
+                    const dayNum = i - firstDayIndex + 1;
+                    cellDateObj = new Date(currentYear, currentMonth, dayNum);
+                }
+
+                const cellDateStr = toLocalDateStr(cellDateObj);
+                const isToday = cellDateStr === todayStr;
+                const dayNotes = notes.filter(n => n.date === cellDateStr);
+
+                const cell = document.createElement('div');
+                cell.dataset.date = cellDateStr;
+                cell.className = `calendar-cell min-h-[96px] sm:min-h-[118px] rounded-2xl border p-1.5 sm:p-2 flex flex-col justify-between cursor-pointer select-none ${
+                    isCurrentMonth
+                        ? isToday
+                            ? 'bg-amber-50/70 border-amber-400 ring-1 ring-amber-300'
+                            : 'bg-stone-50/50 hover:bg-stone-100/70 border-stone-200/90'
+                        : 'bg-stone-100/40 border-stone-100 text-stone-400'
+                }`;
+
+                // Dropzone listeners for calendar day cells
+                cell.addEventListener('dragover', (e) => {
+                    e.preventDefault();
+                    cell.classList.add('drag-over');
+                });
+                cell.addEventListener('dragleave', () => {
+                    cell.classList.remove('drag-over');
+                });
+                cell.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    cell.classList.remove('drag-over');
+                    const noteId = e.dataTransfer.getData('text/plain') || draggedNoteId;
+                    if (noteId) {
+                        requestDragConfirmation(noteId, cellDateStr);
+                    }
+                });
+
+                // Clicking cell opens Day Detail Modal
+                cell.addEventListener('click', () => {
+                    openDayDetailModal(cellDateStr);
+                });
+
+                // Top Row: Day number + count badge
+                const topRow = document.createElement('div');
+                topRow.className = 'flex items-center justify-between mb-1';
+                topRow.innerHTML = `
+                    <span class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
+                        isToday
+                            ? 'bg-stone-900 text-amber-300'
+                            : isCurrentMonth
+                                ? 'text-stone-800'
+                                : 'text-stone-400'
+                    }">${cellDateObj.getDate()}</span>
+                    ${dayNotes.length > 0 ? `<span class="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-stone-800 text-white">${dayNotes.length}</span>` : ''}
+                `;
+                cell.appendChild(topRow);
+
+                // Compact Sticky Note Chips inside calendar day
+                const notesContainer = document.createElement('div');
+                notesContainer.className = 'flex-1 flex flex-col gap-1 overflow-hidden';
+
+                const visibleNotes = dayNotes.slice(0, 2);
+                visibleNotes.forEach(n => {
+                    const style = COLOR_STYLES[n.color] || COLOR_STYLES.yellow;
+                    const chip = document.createElement('div');
+                    chip.draggable = true;
+                    chip.dataset.noteId = n.id;
+                    chip.className = `${style.bg} ${style.border} border rounded-lg px-1.5 py-1 text-[11px] font-medium text-stone-900 truncate shadow-2xs cursor-grab active:cursor-grabbing flex items-center gap-1 ${n.completed ? 'line-through opacity-55' : ''}`;
+                    chip.title = `${n.text}${n.time ? ' (' + formatTime12h(n.time) + ')' : ''} — Drag to reschedule or click day`;
+
+                    chip.addEventListener('dragstart', (e) => {
+                        e.stopPropagation();
+                        handleDragStart(e);
+                    });
+                    chip.addEventListener('dragend', handleDragEnd);
+                    attachTouchDragHandlers(chip, n.id);
+
+                    chip.innerHTML = `
+                        ${n.time ? `<span class="w-1.5 h-1.5 rounded-full bg-stone-900 shrink-0"></span>` : ''}
+                        <span class="truncate">${escapeHtml(n.text)}</span>
+                    `;
+                    notesContainer.appendChild(chip);
+                });
+
+                if (dayNotes.length > 2) {
+                    const moreLabel = document.createElement('div');
+                    moreLabel.className = 'text-[10px] font-semibold text-stone-500 pl-1';
+                    moreLabel.textContent = `+${dayNotes.length - 2} more`;
+                    notesContainer.appendChild(moreLabel);
+                }
+
+                cell.appendChild(notesContainer);
+                grid.appendChild(cell);
+            }
+        }
+
+        // =========================================================================
+        // DRAG-AND-DROP WITH MANDATORY INTENTION CONFIRMATION MODAL
+        // (Supports both Desktop HTML5 Drag & Mobile Touch Drag)
+        // =========================================================================
+        function handleDragStart(e) {
+            const noteId = e.currentTarget.dataset.noteId;
+            draggedNoteId = noteId;
+            e.currentTarget.classList.add('dragging');
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', noteId);
+        }
+
+        function handleDragEnd(e) {
+            e.currentTarget.classList.remove('dragging');
+            draggedNoteId = null;
+            document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+        }
+
+        function attachTouchDragHandlers(element, noteId) {
+            let holdTimer = null;
+            let isDraggingTouch = false;
+            let ghostEl = null;
+            let startX = 0;
+            let startY = 0;
+
+            element.addEventListener('touchstart', (e) => {
+                if (e.target.closest('button') || e.target.closest('input')) return;
+                if (e.touches.length !== 1) return;
+                const touch = e.touches[0];
+                startX = touch.clientX;
+                startY = touch.clientY;
+
+                // Short press-and-hold (220ms) initiates tactile drag on mobile without blocking scrolling
+                holdTimer = setTimeout(() => {
+                    isDraggingTouch = true;
+                    draggedNoteId = noteId;
+                    element.classList.add('dragging');
+
+                    ghostEl = element.cloneNode(true);
+                    ghostEl.classList.add('touch-drag-ghost');
+                    ghostEl.style.left = `${touch.clientX - 60}px`;
+                    ghostEl.style.top = `${touch.clientY - 30}px`;
+                    document.body.appendChild(ghostEl);
+                }, 220);
+            }, { passive: true });
+
+            element.addEventListener('touchmove', (e) => {
+                const touch = e.touches[0];
+                if (!isDraggingTouch) {
+                    if (Math.hypot(touch.clientX - startX, touch.clientY - startY) > 10) {
+                        clearTimeout(holdTimer);
+                    }
+                    return;
+                }
+
+                e.preventDefault();
+                if (ghostEl) {
+                    ghostEl.style.left = `${touch.clientX - 60}px`;
+                    ghostEl.style.top = `${touch.clientY - 30}px`;
+                }
+
+                document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+                const targetUnderFinger = document.elementFromPoint(touch.clientX, touch.clientY);
+                const calCell = targetUnderFinger?.closest('.calendar-cell');
+                const boardZone = targetUnderFinger?.closest('#unscheduledDropZone');
+                if (calCell) calCell.classList.add('drag-over');
+                else if (boardZone) boardZone.classList.add('drag-over');
+            }, { passive: false });
+
+            element.addEventListener('touchend', (e) => {
+                clearTimeout(holdTimer);
+                if (!isDraggingTouch) return;
+
+                isDraggingTouch = false;
+                element.classList.remove('dragging');
+                if (ghostEl) {
+                    ghostEl.remove();
+                    ghostEl = null;
+                }
+                document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+
+                const touch = e.changedTouches[0];
+                const targetUnderFinger = document.elementFromPoint(touch.clientX, touch.clientY);
+                const calCell = targetUnderFinger?.closest('.calendar-cell');
+                const boardZone = targetUnderFinger?.closest('#unscheduledDropZone');
+
+                if (calCell && calCell.dataset.date) {
+                    requestDragConfirmation(noteId, calCell.dataset.date);
+                } else if (boardZone) {
+                    requestDragConfirmation(noteId, null);
+                }
+                draggedNoteId = null;
+            });
+        }
+
+        function requestDragConfirmation(noteId, targetDateStr) {
+            const note = notes.find(n => n.id === noteId);
+            if (!note) return;
+
+            // Ignore if dropped onto the exact same date it is already on
+            if ((note.date || null) === (targetDateStr || null)) return;
+
+            pendingDropAction = {
+                noteId,
+                targetDateStr: targetDateStr || null,
+                originalDateStr: note.date || null
+            };
+
+            const msgEl = document.getElementById('dragConfirmMessage');
+            const previewText = note.text.length > 65 ? note.text.slice(0, 62) + '...' : note.text;
+
+            if (targetDateStr) {
+                msgEl.innerHTML = `Did you intend to schedule <strong>"${escapeHtml(previewText)}"</strong> on <span class="font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">${formatHumanDate(targetDateStr)}</span>?`;
+            } else {
+                msgEl.innerHTML = `Did you intend to move <strong>"${escapeHtml(previewText)}"</strong> back to <span class="font-bold text-stone-900 bg-stone-200 px-1.5 py-0.5 rounded">Unscheduled Notes</span> (removing its date)?`;
+            }
+
+            document.getElementById('dragConfirmModal').classList.remove('hidden');
+        }
+
+        function closeDragConfirmModal() {
+            pendingDropAction = null;
+            document.getElementById('dragConfirmModal').classList.add('hidden');
+        }
+
+        function cancelPendingDrag() {
+            closeDragConfirmModal();
+            showToast('Drag cancelled — sticky note kept in original place');
+        }
+
+        function confirmPendingDrag() {
+            if (!pendingDropAction) return;
+            const { noteId, targetDateStr } = pendingDropAction;
+            const note = notes.find(n => n.id === noteId);
+
+            if (note) {
+                note.date = targetDateStr;
+                note.reminderTriggered = false; // Reset reminder trigger if rescheduled
+                note.updatedAt = Date.now();
+                saveNotes(true);
+                refreshAllViews();
+                if (targetDateStr) {
+                    showToast(`Scheduled for ${formatHumanDate(targetDateStr)}`);
+                } else {
+                    showToast('Moved back to Unscheduled Notes');
+                }
+            }
+
+            closeDragConfirmModal();
+        }
+
+        // =========================================================================
+        // NOTE CRUD OPERATIONS
+        // =========================================================================
+        function createNote({ text, date = null, time = '', color = 'yellow' }) {
+            const nowTs = Date.now();
+            const newNote = {
+                id: 'note-' + nowTs + '-' + Math.random().toString(36).slice(2, 6),
+                text: text.trim(),
+                date: date || null,
+                time: time || '',
+                color: color || 'yellow',
+                completed: false,
+                reminderTriggered: false,
+                createdAt: nowTs,
+                updatedAt: nowTs
+            };
+            notes.unshift(newNote);
+            saveNotes(true);
+            refreshAllViews();
+            showToast(newNote.date ? `Sticky note added to ${formatHumanDate(newNote.date)}` : 'Sticky note pinned to board');
+        }
+
+        function toggleNoteCompleted(noteId) {
+            const note = notes.find(n => n.id === noteId);
+            if (!note) return;
+            note.completed = !note.completed;
+            note.updatedAt = Date.now();
+            saveNotes(true);
+            refreshAllViews();
+        }
+
+        function deleteNote(noteId) {
+            notes = notes.filter(n => n.id !== noteId);
+            syncMeta.deletedIds = syncMeta.deletedIds || {};
+            syncMeta.deletedIds[noteId] = Date.now();
+            saveNotes(true);
+            refreshAllViews();
+            showToast('Sticky note deleted');
+        }
+
+        function unscheduleNote(noteId) {
+            const note = notes.find(n => n.id === noteId);
+            if (!note) return;
+            note.date = null;
+            note.updatedAt = Date.now();
+            saveNotes(true);
+            refreshAllViews();
+            showToast('Note unscheduled & returned to board');
+        }
+
+        // =========================================================================
+        // MODALS: DAY DETAIL, EDIT NOTE, & REMINDERS DRAWER
+        // =========================================================================
+        function openDayDetailModal(dateStr) {
+            activeDayDetailDateStr = dateStr;
+            document.getElementById('dayDetailDateHeading').textContent = formatHumanDate(dateStr);
+            renderDayDetailNotesList();
+            document.getElementById('dayDetailModal').classList.remove('hidden');
+        }
+
+        function renderDayDetailNotesList() {
+            const listEl = document.getElementById('dayDetailNotesList');
+            const dayNotes = notes.filter(n => n.date === activeDayDetailDateStr);
+            listEl.innerHTML = '';
+
+            if (dayNotes.length === 0) {
+                listEl.innerHTML = `
+                    <div class="text-center py-8 text-xs text-stone-400 border border-dashed border-stone-200 rounded-2xl">
+                        No sticky notes scheduled for this date yet.
+                    </div>
+                `;
+                return;
+            }
+
+            dayNotes.forEach(note => {
+                const style = COLOR_STYLES[note.color] || COLOR_STYLES.yellow;
+                const item = document.createElement('div');
+                item.className = `${style.bg} ${style.border} border rounded-2xl p-3.5 flex items-start justify-between gap-3`;
+                item.innerHTML = `
+                    <div class="flex items-start gap-2.5 flex-1 min-w-0">
+                        <input type="checkbox" ${note.completed ? 'checked' : ''} class="day-item-check mt-1 w-4 h-4 rounded border-stone-400 text-stone-900 cursor-pointer">
+                        <div class="min-w-0 flex-1">
+                            <p class="text-sm font-medium text-stone-900 break-words ${note.completed ? 'line-through opacity-55' : ''}">${escapeHtml(note.text)}</p>
+                            ${note.time ? `<span class="inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded bg-black/10 text-stone-900">Reminder: ${formatTime12h(note.time)}</span>` : ''}
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" class="day-unsched-btn px-2 py-1 rounded-lg bg-white/75 hover:bg-white text-[11px] font-semibold text-stone-700" title="Remove date">Unschedule</button>
+                        <button type="button" class="day-edit-btn p-1.5 rounded-lg hover:bg-black/10 text-stone-700" title="Edit">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/>
+                            </svg>
+                        </button>
+                        <button type="button" class="day-del-btn p-1.5 rounded-lg hover:bg-rose-500/20 text-stone-700 hover:text-rose-800" title="Delete">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                            </svg>
+                        </button>
+                    </div>
+                `;
+
+                item.querySelector('.day-item-check').addEventListener('change', () => toggleNoteCompleted(note.id));
+                item.querySelector('.day-unsched-btn').addEventListener('click', () => unscheduleNote(note.id));
+                item.querySelector('.day-edit-btn').addEventListener('click', () => openEditNoteModal(note.id));
+                item.querySelector('.day-del-btn').addEventListener('click', () => deleteNote(note.id));
+                listEl.appendChild(item);
+            });
+        }
+
+        function openEditNoteModal(noteId) {
+            const note = notes.find(n => n.id === noteId);
+            if (!note) return;
+
+            document.getElementById('editNoteId').value = note.id;
+            document.getElementById('editNoteText').value = note.text;
+            document.getElementById('editNoteDate').value = note.date || '';
+            document.getElementById('editNoteTime').value = note.time || '';
+            selectedEditColor = note.color || 'yellow';
+            updateSwatchSelection('.edit-color-swatch', 'data-edit-color', selectedEditColor);
+
+            document.getElementById('editNoteModal').classList.remove('hidden');
+        }
+
+        function renderRemindersDrawer() {
+            const list = document.getElementById('remindersDrawerList');
+            const countBadge = document.getElementById('upcomingRemindersCount');
+
+            const reminderNotes = notes
+                .filter(n => !n.completed && n.time)
+                .sort((a, b) => {
+                    const da = a.date || '9999-12-31';
+                    const db = b.date || '9999-12-31';
+                    return da.localeCompare(db) || a.time.localeCompare(b.time);
+                });
+
+            countBadge.textContent = reminderNotes.length;
+            list.innerHTML = '';
+
+            if (reminderNotes.length === 0) {
+                list.innerHTML = `
+                    <div class="text-center py-12 px-4 text-xs text-stone-400 border border-dashed border-stone-200 rounded-2xl">
+                        No active reminders set. Add a reminder time to any sticky note to get alerted.
+                    </div>
+                `;
+                return;
+            }
+
+            reminderNotes.forEach(note => {
+                const style = COLOR_STYLES[note.color] || COLOR_STYLES.yellow;
+                const card = document.createElement('div');
+                card.className = `${style.bg} ${style.border} border rounded-2xl p-3.5 flex items-start justify-between gap-2`;
+                card.innerHTML = `
+                    <div>
+                        <div class="flex items-center gap-2 text-xs font-bold text-stone-800">
+                            <span>${formatTime12h(note.time)}</span>
+                            <span>&bull;</span>
+                            <span>${note.date ? formatHumanDate(note.date) : 'Today (Unscheduled)'}</span>
+                        </div>
+                        <p class="text-sm font-medium text-stone-900 mt-1">${escapeHtml(note.text)}</p>
+                    </div>
+                    <button type="button" class="edit-rem-btn text-xs font-semibold px-2.5 py-1 rounded-lg bg-white/75 hover:bg-white text-stone-800">
+                        Edit
+                    </button>
+                `;
+                card.querySelector('.edit-rem-btn').addEventListener('click', () => {
+                    document.getElementById('remindersDrawer').classList.add('hidden');
+                    openEditNoteModal(note.id);
+                });
+                list.appendChild(card);
+            });
+        }
+
+        function checkReminders() {
+            const now = new Date();
+            const todayStr = toLocalDateStr(now);
+            const currentHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+            for (const note of notes) {
+                if (note.completed || !note.time || note.reminderTriggered) continue;
+
+                // Note triggers if its assigned date is today OR if it has no date (unscheduled) and matches today's time
+                const targetDate = note.date || todayStr;
+                if (targetDate === todayStr && note.time === currentHHMM) {
+                    note.reminderTriggered = true;
+                    saveNotes();
+                    triggerReminderAlert(note);
+                    break;
+                }
+            }
+        }
+
+        function triggerReminderAlert(note) {
+            activeAlertNoteId = note.id;
+            const banner = document.getElementById('reminderAlertBanner');
+            document.getElementById('alertTimeLabel').textContent = formatTime12h(note.time);
+            document.getElementById('alertNoteTitle').textContent = note.text;
+            document.getElementById('alertNoteDate').textContent = note.date
+                ? `Scheduled for ${formatHumanDate(note.date)}`
+                : 'Unscheduled Sticky Note';
+
+            banner.classList.remove('hidden');
+            playReminderChime();
+
+            // Browser Notification API if permitted
+            if ('Notification' in window && Notification.permission === 'granted') {
+                new Notification('StickyNote Reminder', {
+                    body: `${note.text} (${formatTime12h(note.time)})`
+                });
+            }
+        }
+
+        function snoozeActiveReminder() {
+            if (!activeAlertNoteId) return;
+            const note = notes.find(n => n.id === activeAlertNoteId);
+            if (note) {
+                const future = new Date(Date.now() + 5 * 60 * 1000);
+                note.time = `${String(future.getHours()).padStart(2, '0')}:${String(future.getMinutes()).padStart(2, '0')}`;
+                if (!note.date) {
+                    note.date = toLocalDateStr(future);
+                }
+                note.reminderTriggered = false;
+                saveNotes();
+                refreshAllViews();
+                showToast(`Snoozed for 5 minutes (${formatTime12h(note.time)})`);
+            }
+            document.getElementById('reminderAlertBanner').classList.add('hidden');
+            activeAlertNoteId = null;
+        }
+
+        // =========================================================================
+        // HELPERS & VIEW REFRESH
+        // =========================================================================
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        function updateSwatchSelection(selector, attr, chosenColor) {
+            document.querySelectorAll(selector).forEach(btn => {
+                if (btn.getAttribute(attr) === chosenColor) {
+                    btn.classList.add('border-2', 'border-stone-800', 'scale-110');
+                    btn.classList.remove('border-stone-300');
+                } else {
+                    btn.classList.remove('border-2', 'border-stone-800', 'scale-110');
+                    btn.classList.add('border', 'border-stone-300');
+                }
+            });
+        }
+
+        function refreshAllViews() {
+            renderUnscheduledBoard();
+            renderCalendar();
+            renderRemindersDrawer();
+            if (activeDayDetailDateStr && !document.getElementById('dayDetailModal').classList.contains('hidden')) {
+                renderDayDetailNotesList();
+            }
+        }
+
+        // =========================================================================
+        // EVENT BINDINGS & INITIALIZATION
+        // =========================================================================
+        document.addEventListener('DOMContentLoaded', () => {
+            loadNotes();
+            refreshAllViews();
+
+            // 1. New Note Form Submission
+            const newNoteForm = document.getElementById('newNoteForm');
+            newNoteForm.addEventListener('submit', (e) => {
+                e.preventDefault();
+                const textInput = document.getElementById('noteTextInput');
+                const dateInput = document.getElementById('noteDateInput');
+                const timeInput = document.getElementById('noteTimeInput');
+
+                if (!textInput.value.trim()) return;
+
+                createNote({
+                    text: textInput.value,
+                    date: dateInput.value || null,
+                    time: timeInput.value || '',
+                    color: selectedCreateColor
+                });
+
+                textInput.value = '';
+                dateInput.value = '';
+                timeInput.value = '';
+            });
+
+            // Toggle New Note Form visibility
+            document.getElementById('toggleNewNoteFormBtn').addEventListener('click', () => {
+                newNoteForm.classList.toggle('hidden');
+                if (!newNoteForm.classList.contains('hidden')) {
+                    document.getElementById('noteTextInput').focus();
+                }
+            });
+
+            // Toggle Optional Date/Reminder Fields
+            document.getElementById('toggleOptionalFieldsBtn').addEventListener('click', () => {
+                const container = document.getElementById('optionalFieldsContainer');
+                container.classList.toggle('hidden');
+            });
+
+            // Color Swatches (Create Form)
+            document.querySelectorAll('.color-swatch').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    selectedCreateColor = btn.dataset.color;
+                    updateSwatchSelection('.color-swatch', 'data-color', selectedCreateColor);
+                });
+            });
+
+            // Color Swatches (Day Modal Form)
+            document.querySelectorAll('.modal-color-swatch').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    selectedModalColor = btn.dataset.modalColor;
+                    updateSwatchSelection('.modal-color-swatch', 'data-modal-color', selectedModalColor);
+                });
+            });
+
+            // Color Swatches (Edit Modal Form)
+            document.querySelectorAll('.edit-color-swatch').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    selectedEditColor = btn.dataset.editColor;
+                    updateSwatchSelection('.edit-color-swatch', 'data-edit-color', selectedEditColor);
+                });
+            });
+
+            // 2. Calendar Navigation
+            document.getElementById('prevMonthBtn').addEventListener('click', () => {
+                currentMonth--;
+                if (currentMonth < 0) {
+                    currentMonth = 11;
+                    currentYear--;
+                }
+                renderCalendar();
+            });
+
+            document.getElementById('nextMonthBtn').addEventListener('click', () => {
+                currentMonth++;
+                if (currentMonth > 11) {
+                    currentMonth = 0;
+                    currentYear++;
+                }
+                renderCalendar();
+            });
+
+            document.getElementById('todayBtn').addEventListener('click', () => {
+                const now = new Date();
+                currentYear = now.getFullYear();
+                currentMonth = now.getMonth();
+                renderCalendar();
+            });
+
+            // 3. Mandatory Drag Confirmation Modal Buttons & Escape Key
+            document.getElementById('dragConfirmBtn').addEventListener('click', confirmPendingDrag);
+            document.getElementById('dragCancelBtn').addEventListener('click', cancelPendingDrag);
+
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    if (!document.getElementById('dragConfirmModal').classList.contains('hidden')) {
+                        cancelPendingDrag();
+                    }
+                    document.getElementById('dayDetailModal').classList.add('hidden');
+                    document.getElementById('editNoteModal').classList.add('hidden');
+                    document.getElementById('remindersDrawer').classList.add('hidden');
+                    document.getElementById('driveSyncModal').classList.add('hidden');
+                }
+            });
+
+            // 4. Day Detail Modal Controls
+            document.getElementById('closeDayDetailBtn').addEventListener('click', () => {
+                document.getElementById('dayDetailModal').classList.add('hidden');
+            });
+
+            document.getElementById('dayModalAddForm').addEventListener('submit', (e) => {
+                e.preventDefault();
+                const input = document.getElementById('dayModalTaskInput');
+                const timeInput = document.getElementById('dayModalTimeInput');
+                if (!input.value.trim() || !activeDayDetailDateStr) return;
+
+                createNote({
+                    text: input.value,
+                    date: activeDayDetailDateStr,
+                    time: timeInput.value || '',
+                    color: selectedModalColor
+                });
+
+                input.value = '';
+                timeInput.value = '';
+            });
+
+            // 5. Edit Note Modal Controls
+            document.getElementById('closeEditModalBtn').addEventListener('click', () => {
+                document.getElementById('editNoteModal').classList.add('hidden');
+            });
+            document.getElementById('cancelEditModalBtn').addEventListener('click', () => {
+                document.getElementById('editNoteModal').classList.add('hidden');
+            });
+            document.getElementById('clearEditDateBtn').addEventListener('click', () => {
+                document.getElementById('editNoteDate').value = '';
+            });
+            document.getElementById('clearEditTimeBtn').addEventListener('click', () => {
+                document.getElementById('editNoteTime').value = '';
+            });
+
+            document.getElementById('editNoteForm').addEventListener('submit', (e) => {
+                e.preventDefault();
+                const id = document.getElementById('editNoteId').value;
+                const note = notes.find(n => n.id === id);
+                if (!note) return;
+
+                note.text = document.getElementById('editNoteText').value.trim();
+                note.date = document.getElementById('editNoteDate').value || null;
+                note.time = document.getElementById('editNoteTime').value || '';
+                note.color = selectedEditColor;
+                note.reminderTriggered = false;
+                note.updatedAt = Date.now();
+
+                saveNotes(true);
+                refreshAllViews();
+                document.getElementById('editNoteModal').classList.add('hidden');
+                showToast('Sticky note updated');
+            });
+
+            // 6. Offline & Google Drive Sync Modal Controls
+            const driveSyncModal = document.getElementById('driveSyncModal');
+            const clientIdInput = document.getElementById('googleClientIdInput');
+            clientIdInput.value = syncMeta.clientId || '';
+
+            document.getElementById('openDriveSyncModalBtn').addEventListener('click', () => {
+                // If online, configured, and has pending changes but expired token, prompt reconnect directly
+                if (navigator.onLine && syncMeta.clientId && !googleAccessToken && syncMeta.pendingSync) {
+                    requestGoogleDriveAuth(false);
+                    return;
+                }
+                updateSyncStatusUI();
+                driveSyncModal.classList.remove('hidden');
+            });
+
+            document.getElementById('closeDriveModalBtn').addEventListener('click', () => {
+                driveSyncModal.classList.add('hidden');
+            });
+
+            document.getElementById('saveClientIdBtn').addEventListener('click', () => {
+                const val = clientIdInput.value.trim();
+                syncMeta.clientId = val;
+                syncMeta.driveFileId = null;
+                googleAccessToken = null;
+                googleTokenClient = null;
+                saveSyncMeta();
+                if (val) {
+                    initGoogleTokenClient();
+                    showToast('Client ID saved — click Connect Google Drive');
+                } else {
+                    showToast('Cleared Client ID — running in Local Mode');
+                }
+            });
+
+            document.getElementById('connectGoogleDriveBtn').addEventListener('click', () => {
+                const val = clientIdInput.value.trim();
+                if (val && val !== syncMeta.clientId) {
+                    syncMeta.clientId = val;
+                    saveSyncMeta();
+                }
+                requestGoogleDriveAuth(false);
+            });
+
+            document.getElementById('disconnectDriveBtn').addEventListener('click', () => {
+                if (googleAccessToken && typeof google !== 'undefined' && google.accounts?.oauth2) {
+                    google.accounts.oauth2.revoke(googleAccessToken);
+                }
+                googleAccessToken = null;
+                updateSyncStatusUI();
+                showToast('Disconnected from Google Drive');
+            });
+
+            document.getElementById('syncNowBtn').addEventListener('click', () => {
+                if (!navigator.onLine) {
+                    showToast('Currently offline — will auto-sync once back online');
+                    return;
+                }
+                if (!googleAccessToken) {
+                    requestGoogleDriveAuth(false);
+                } else {
+                    syncWithGoogleDrive();
+                }
+            });
+
+            // Manual JSON Export & Import
+            document.getElementById('exportJsonBtn').addEventListener('click', () => {
+                const dataStr = JSON.stringify({
+                    app: 'StickyNotePlanner',
+                    exportedAt: new Date().toISOString(),
+                    notes
+                }, null, 2);
+                const blob = new Blob([dataStr], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `stickynotes-backup-${toLocalDateStr(new Date())}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+                showToast('Backup JSON downloaded');
+            });
+
+            document.getElementById('importJsonInput').addEventListener('change', (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    try {
+                        const parsed = JSON.parse(ev.target.result);
+                        if (parsed && Array.isArray(parsed.notes)) {
+                            mergeRemoteBackup(parsed);
+                            saveNotes(true);
+                            refreshAllViews();
+                            showToast(`Imported & merged ${parsed.notes.length} notes!`);
+                        } else {
+                            showToast('Invalid StickyNote backup file');
+                        }
+                    } catch (err) {
+                        showToast('Could not read JSON file');
+                    }
+                    e.target.value = '';
+                };
+                reader.readAsText(file);
+            });
+
+            // Initialize Google Identity Services when loaded
+            window.addEventListener('load', () => {
+                if (syncMeta.clientId) {
+                    initGoogleTokenClient();
+                }
+                updateSyncStatusUI();
+            });
+
+            // 7. Reminders Drawer & Alert Banner Controls
+            const remindersDrawer = document.getElementById('remindersDrawer');
+            document.getElementById('toggleRemindersDrawerBtn').addEventListener('click', () => {
+                renderRemindersDrawer();
+                remindersDrawer.classList.remove('hidden');
+            });
+            document.getElementById('closeRemindersDrawerBtn').addEventListener('click', () => {
+                remindersDrawer.classList.add('hidden');
+            });
+            document.getElementById('testSoundBtn').addEventListener('click', () => {
+                playReminderChime();
+                showToast('Playing reminder chime');
+            });
+
+            document.getElementById('dismissReminderBtn').addEventListener('click', () => {
+                document.getElementById('reminderAlertBanner').classList.add('hidden');
+                activeAlertNoteId = null;
+            });
+            document.getElementById('snoozeReminderBtn').addEventListener('click', snoozeActiveReminder);
+
+            // Browser Notification Permission Button
+            const enableNotifyBtn = document.getElementById('enableNotifyBtn');
+            const notifyBtnText = document.getElementById('notifyBtnText');
+            if ('Notification' in window) {
+                if (Notification.permission === 'granted') {
+                    notifyBtnText.textContent = 'Alerts Active';
+                }
+                enableNotifyBtn.addEventListener('click', async () => {
+                    const perm = await Notification.requestPermission();
+                    if (perm === 'granted') {
+                        notifyBtnText.textContent = 'Alerts Active';
+                        showToast('Browser notifications enabled');
+                    } else {
+                        showToast('Notifications blocked by browser settings');
+                    }
+                });
+            }
+
+            // Unscheduled Board Dropzone (allows dragging scheduled notes back to unschedule)
+            const unscheduledDropZone = document.getElementById('unscheduledDropZone');
+            unscheduledDropZone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                unscheduledDropZone.classList.add('drag-over');
+            });
+            unscheduledDropZone.addEventListener('dragleave', () => {
+                unscheduledDropZone.classList.remove('drag-over');
+            });
+            unscheduledDropZone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                unscheduledDropZone.classList.remove('drag-over');
+                const noteId = e.dataTransfer.getData('text/plain') || draggedNoteId;
+                if (noteId) {
+                    requestDragConfirmation(noteId, null);
+                }
+            });
+
+            // Start periodic reminder checker
+            checkReminders();
+            setInterval(checkReminders, 5000);
+        });
+    </script>
+</body>
+</html>
