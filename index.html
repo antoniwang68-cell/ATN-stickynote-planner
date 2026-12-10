@@ -180,8 +180,21 @@
                         <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>
                     </svg>
                 </div>
+                <div>
+                    <h1 class="font-bold text-sm sm:text-base text-stone-900 leading-tight">StickyNote Planner</h1>
+                    <p class="text-[11px] text-stone-500 hidden sm:block">Notes stay unscheduled until dragged to a date</p>
+                </div>
+            </div>
             <!-- Right Header Controls: Sync Status, Google Drive, Reminders Drawer & Notification Permission -->
             <div class="flex items-center gap-1.5 sm:gap-2.5">
+                <!-- Install App / Offline Ready Button (shown when browser supports PWA install) -->
+                <button id="installAppBtn" title="Install App for Full Offline Access" class="hidden inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 transition">
+                    <svg class="w-3.5 h-3.5 text-amber-800" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                    </svg>
+                    <span class="hidden sm:inline">Install</span>
+                </button>
+
                 <!-- Live Offline / Google Drive Sync Status Pill -->
                 <button id="openDriveSyncModalBtn" title="Configure or Trigger Google Drive Sync" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold bg-stone-100 hover:bg-stone-200/80 text-stone-700 border border-stone-200/90 transition">
                     <span id="syncStatusDot" class="w-2 h-2 rounded-full bg-stone-400 shrink-0"></span>
@@ -1119,11 +1132,11 @@
                     }).toDestination();
                     const now = Tone.now();
                     synth.triggerAttackRelease('C5', '8n', now);
-        function saveNotes() {
-            try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+                    synth.triggerAttackRelease('E5', '8n', now + 0.14);
+                    synth.triggerAttackRelease('G5', '4n', now + 0.28);
+                }
             } catch (e) {
-                console.error('Failed to save notes:', e);
+                console.warn('Chime playback skipped:', e);
             }
         }
 
@@ -2093,7 +2106,132 @@
             // Start periodic reminder checker
             checkReminders();
             setInterval(checkReminders, 5000);
+
+            // Register Offline Service Worker & PWA Manifest for on-site no-signal use
+            registerOfflinePwaSupport();
         });
+
+        /**
+         * Registers a dynamic Web App Manifest and Service Worker from this single HTML file
+         * so the page and its assets can be cached for offline opening on site.
+         */
+        let deferredInstallPrompt = null;
+
+        function registerOfflinePwaSupport() {
+            const installBtn = document.getElementById('installAppBtn');
+
+            window.addEventListener('beforeinstallprompt', (e) => {
+                e.preventDefault();
+                deferredInstallPrompt = e;
+                if (installBtn) {
+                    installBtn.classList.remove('hidden');
+                }
+            });
+
+            if (installBtn) {
+                installBtn.addEventListener('click', async () => {
+                    if (!deferredInstallPrompt) {
+                        showToast('On iPhone/Safari: tap Share -> Add to Home Screen');
+                        return;
+                    }
+                    deferredInstallPrompt.prompt();
+                    const { outcome } = await deferredInstallPrompt.userChoice;
+                    if (outcome === 'accepted') {
+                        showToast('App installed for offline on-site access!');
+                    }
+                    deferredInstallPrompt = null;
+                    installBtn.classList.add('hidden');
+                });
+            }
+
+            window.addEventListener('appinstalled', () => {
+                deferredInstallPrompt = null;
+                if (installBtn) installBtn.classList.add('hidden');
+                showToast('StickyNote Planner is ready offline');
+            });
+
+            // Dynamic Manifest so browsers recognize it as an installable offline app
+            try {
+                const manifest = {
+                    name: 'StickyNote Planner',
+                    short_name: 'StickyNotes',
+                    start_url: './',
+                    scope: './',
+                    display: 'standalone',
+                    background_color: '#F4F1EA',
+                    theme_color: '#FEF08A',
+                    icons: [
+                        {
+                            src: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="28" fill="#FEF08A"/><rect x="24" y="28" width="80" height="72" rx="10" fill="#FFFBEB" stroke="#78716C" stroke-width="5"/><line x1="38" y1="50" x2="90" y2="50" stroke="#44403C" stroke-width="6" stroke-linecap="round"/><line x1="38" y1="68" x2="76" y2="68" stroke="#44403C" stroke-width="6" stroke-linecap="round"/></svg>'),
+                            sizes: '128x128',
+                            type: 'image/svg+xml'
+                        }
+                    ]
+                };
+                const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+                const manifestLink = document.createElement('link');
+                manifestLink.rel = 'manifest';
+                manifestLink.href = URL.createObjectURL(manifestBlob);
+                document.head.appendChild(manifestLink);
+            } catch (err) {
+                console.warn('Manifest setup skipped:', err);
+            }
+
+            // Service Worker caches visited pages & assets for offline opening (requires HTTPS or localhost)
+            if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+                const swCode = `
+                    const CACHE_NAME = 'stickynote-planner-offline-v1';
+
+                    self.addEventListener('install', (event) => {
+                        event.waitUntil(
+                            caches.open(CACHE_NAME).then((cache) => {
+                                return cache.addAll(['./', self.location.href]).catch(() => {});
+                            })
+                        );
+                        self.skipWaiting();
+                    });
+
+                    self.addEventListener('activate', (event) => {
+                        event.waitUntil(
+                            caches.keys().then((keys) =>
+                                Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+                            )
+                        );
+                        self.clients.claim();
+                    });
+
+                    self.addEventListener('fetch', (event) => {
+                        if (event.request.method !== 'GET') return;
+                        const url = new URL(event.request.url);
+                        if (url.hostname.includes('googleapis.com') || url.hostname.includes('accounts.google.com')) return;
+
+                        event.respondWith(
+                            caches.match(event.request).then((cached) => {
+                                const networkFetch = fetch(event.request)
+                                    .then((res) => {
+                                        if (res && res.status === 200 && res.type !== 'opaque') {
+                                            const copy = res.clone();
+                                            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+                                        }
+                                        return res;
+                                    })
+                                    .catch(() => cached || caches.match('./'));
+                                return cached || networkFetch;
+                            })
+                        );
+                    });
+                `;
+                try {
+                    const swBlob = new Blob([swCode], { type: 'application/javascript' });
+                    const swUrl = URL.createObjectURL(swBlob);
+                    navigator.serviceWorker.register(swUrl).catch((err) => {
+                        console.warn('Service Worker registration failed:', err);
+                    });
+                } catch (err) {
+                    console.warn('Service Worker creation skipped:', err);
+                }
+            }
+        }
     </script>
 </body>
 </html>
